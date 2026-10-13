@@ -266,7 +266,7 @@ local PAIRS={
 {"Vote the selected mode automatically","โหวตโหมดที่เลือกอัตโนมัติ"},
 {"Select a mode first","เลือกโหมดก่อน"},{"Vote remote not found","ไม่พบ remote โหวต"},
 {"City","เมือง"},{"Canyon","หุบเขา"},{"WildDesert","ทะเลทรายป่า"},{"Camera Lab","แล็บกล้อง"},
-{"ToiletBunker","บังเกอร์ห้องน้ำ"},{"Endless Mode","โหมดไม่มีที่สิ้นสุด"},
+{"ToiletBunker","บังเกอร์ห้องน้ำ"},{"Endless Mode","โหมดไม่มีที่สิ้นสุด"},{"Halloween","ฮาโลวีน"},
 {"Easy","ง่าย"},{"Medium","ปานกลาง"},{"Hard","ยาก"},{"Insane","บ้าคลั่ง"},{"Crazy","สุดโหด"},
 {"Selected macro","มาโครที่เลือก"},{"New macro name  e.g. EasyFarm","ชื่อมาโครใหม่  เช่น EasyFarm"},
 {"Create Macro","สร้างมาโคร"},{"Delete Selected Macro","ลบมาโครที่เลือก"},
@@ -2243,7 +2243,7 @@ end)
 --  * it only sends when a speed is wanted and nothing is being recorded (so it never lands inside a macro)
 --  * if the remote is not loaded yet it keeps retrying instead of giving up
 --  * every trigger (new round, recording stopped, dropdown pick, start) sends 3 times (now, ~2s, ~6s)
---  * and the speed is re-sent every 5s, so a silent reset in the middle of a round is fixed too
+--  * and the speed is re-sent every 2s, so a silent reset in the middle of a round is fixed too
 local SPD={q={},last=0,lastRound=false,lastRec=false}
 local function wantSpeed()
 local n=tonumber(Cfg.gs)
@@ -2277,7 +2277,7 @@ SPD.lastRound=now
 SPD.lastRec=recNow
 if not recNow and wantSpeed() then
 local t=tick()
-if #SPD.q==0 and t-SPD.last>5 then SPD.q={t} end
+if #SPD.q==0 and t-SPD.last>2 then SPD.q={t} end
 if #SPD.q>0 and t>=SPD.q[1] then
 if sendSpeed() then table.remove(SPD.q,1) else X.markSpeed(0.5) end   -- remote missing -> retry every 0.5s, keep the spacing once it appears
 end
@@ -2298,7 +2298,7 @@ Toggle(cTog,"Auto Lobby","Return to lobby automatically",Cfg.lb,function(on)
 set("lb",on)
 if on then startLB() else lbLoop=false end
 end)
-local MAPS={"City","Canyon","WildDesert","Camera Lab","ToiletBunker","Endless Mode"}
+local MAPS={"City","Canyon","WildDesert","Camera Lab","ToiletBunker","Endless Mode","Halloween"}
 local MODES={"Easy","Medium","Hard","Insane","Crazy"}
 local MODE_KEY={Easy="Eazy",Medium="Medium",Hard="Hard",Insane="Insane",Crazy="Crazy"} -- the game spells it "Eazy"
 local function getJoinQueue()
@@ -2312,36 +2312,61 @@ local f=RS:FindFirstChild("ModeVote")
 local r=f and f:FindFirstChild("Vote")
 if r and r:IsA("RemoteEvent") then return r end
 end
+local SPECIAL={
+["Endless Mode"]={key="endless",scanFirst=true,names={"Endless Mode","EndlessMode","Endless","Endless_Mode","endless"}},
+["Halloween"]={key="halloween",names={"Halloween","Halloween Mode","HalloweenMode","Halloween_Mode","Halloween Event","HalloweenEvent","Halloween Map","HalloweenMap","halloween"}},
+}
+local SPEC_OK,SPEC_BUSY={},{}
 local function joinMap(name,silent)
 local rf=getJoinQueue()
 if not rf then
 if not silent then N("JoinQueue remote not found","bad") end
 return false
 end
-if name=="Endless Mode" then
--- the game may register this map under a different key: scan for it, then try every spelling and log what the server answers
+local sp=SPECIAL[name]
+if sp then
+-- special maps: the game may register them under a different key, so the real key is searched once, then remembered
+if SPEC_OK[name] then
 task.spawn(function()
+local ok,res=pcall(function() return rf:InvokeServer(SPEC_OK[name],1) end)
+if not (ok and res~=nil and res~=false) then SPEC_OK[name]=nil end   -- refused -> search again next time
+end)
+if not silent then N("Joining queue: "..name,"ok") end
+return true
+end
+if SPEC_BUSY[name] then return true end   -- a search is already running
+SPEC_BUSY[name]=true
+task.spawn(function()
+pcall(function()
 local cand,seen={},{}
 local function add(n) if type(n)=="string" and n~="" and not seen[n] then seen[n]=true cand[#cand+1]=n end end
+local function addFixed() for _,n in ipairs(sp.names) do add(n) end end
+local function addScan()
+local cnt=0
 pcall(function()
 for _,root in ipairs({RS,workspace}) do
 for _,d in ipairs(root:GetDescendants()) do
-if d.Name:lower():find("endless",1,true) and #d.Name<40 and not d:IsA("Sound") then add(d.Name) end
+if cnt>=8 then return end
+if d.Name:lower():find(sp.key,1,true) and #d.Name<40 and not d:IsA("Sound") and not seen[d.Name] then add(d.Name) cnt=cnt+1 end
 end
 end
 end)
-add("Endless Mode") add("EndlessMode") add("Endless") add("Endless_Mode") add("endless")
-for i,n in ipairs(cand) do
-if St.shut then return end
+end
+if sp.scanFirst then addScan() addFixed() else addFixed() addScan() end
+for _,n in ipairs(cand) do
+if St.shut or not Cfg.qauto and silent then return end
 local ok,res=pcall(function() return rf:InvokeServer(n,1) end)
 print("[JET HUB] JoinQueue('"..n.."') ->",ok,res)
 if ok and res~=nil and res~=false then
+SPEC_OK[name]=n
 if not silent then N("Joined queue: "..n,"ok") end
 return
 end
 task.wait(0.6)
 end
-if not silent then N("Endless Mode: server refused every name (see F9 console)","bad") end
+if not silent then N(name..": server refused every name (see F9 console)","bad") end
+end)
+SPEC_BUSY[name]=nil
 end)
 return true
 end
@@ -2697,6 +2722,78 @@ end
 return nil
 end
 resolveClipboard()
+-- Short share code "JET2:" (about 4x shorter than JSON): numbers rounded, tower names listed once, one short word per field.
+-- Importing still accepts the old JSON codes.
+local function jEsc(t) return (tostring(t):gsub("[%%|,;]",function(c) return string.format("%%%02X",c:byte()) end)) end
+local function jUnesc(t) return (t:gsub("%%(%x%x)",function(h) return string.char(tonumber(h,16)) end)) end
+local function jNum(x,dec)
+local m=10^(dec or 0)
+x=math.floor(x*m+0.5)/m
+return string.format("%.14g",x)
+end
+function X.jet2enc(name,data)
+local towers,tidx={},{}
+local acts={}
+local base   -- ids are stored relative to the smallest id (much shorter numbers)
+for _,a in ipairs(data) do
+if type(a.i)=="number" and (not base or a.i<base) then base=a.i end
+end
+base=base or 0
+for _,a in ipairs(data) do
+local f={tostring(a.t)}
+if a.t=="P" then
+if not tidx[a.n] then towers[#towers+1]=a.n tidx[a.n]=#towers end
+f[#f+1]="n"..tidx[a.n]
+f[#f+1]="i"..jNum(a.i-base)
+f[#f+1]="x"..jNum(a.p[1],3)
+f[#f+1]="y"..jNum(a.p[2],3)
+f[#f+1]="z"..jNum(a.p[3],3)
+else
+if type(a.i)=="number" then f[#f+1]="i"..jNum(a.i-base) end
+if type(a.v)=="number" then f[#f+1]="v"..jNum(a.v,3) end
+end
+if type(a.d)=="number" then f[#f+1]="d"..jNum(a.d,3) end
+if type(a.c)=="number" then f[#f+1]="c"..jNum(a.c) end
+if type(a.w)=="number" then f[#f+1]="w"..jNum(a.w) end
+if a.l then f[#f+1]="l1" end
+acts[#acts+1]=table.concat(f," ")
+end
+local tn={}
+for i,t in ipairs(towers) do tn[i]=jEsc(t) end
+return "JET2:"..jEsc(name or "").."|"..table.concat(tn,",").."|"..jNum(base).."|"..table.concat(acts,";")
+end
+function X.jet2dec(txt)
+txt=txt:gsub("^JET2:","")
+local nameE,towE,baseS,body=txt:match("^([^|]*)|([^|]*)|([^|]*)|(.*)$")
+if not nameE then return nil end
+local base=tonumber(baseS) or 0
+local towers={}
+if towE~="" then for t in (towE..","):gmatch("([^,]*),") do towers[#towers+1]=jUnesc(t) end end
+local out={}
+for a in body:gmatch("[^;]+") do
+local tk={}
+for w in a:gmatch("%S+") do tk[#tk+1]=w end
+if #tk>0 then
+local act={t=tk[1]}
+local px,py,pz
+for j=2,#tk do
+local k,val=tk[j]:sub(1,1),tk[j]:sub(2)
+local num=tonumber(val)
+if k=="n" then act.n=towers[num or 0]
+elseif k=="i" then act.i=num and (num+base)
+elseif k=="x" then px=num elseif k=="y" then py=num elseif k=="z" then pz=num
+elseif k=="d" then act.d=num
+elseif k=="c" then act.c=num
+elseif k=="w" then act.w=num
+elseif k=="v" then act.v=num
+elseif k=="l" then act.l=true end
+end
+if act.t=="P" then act.p={px,py,pz} end
+out[#out+1]=act
+end
+end
+return {Name=jUnesc(nameE),Actions=out}
+end
 local pShare=Page("Share")
 local cExp=Card(pShare,"Export")
 macroDD[#macroDD+1]=Dropdown(cExp,"Macro to export",lf,function() return Cfg.sel end,pickMacro)
@@ -2704,7 +2801,10 @@ Button(cExp,"Copy Macro to Clipboard","p",function()
 if Cfg.sel=="" then N("Select a macro first","warn") return end
 local data=loadMacro(Cfg.sel)
 if not data or #data==0 then N("Macro is empty or invalid","warn") return end
-local ok,json=pcall(function() return HS:JSONEncode({Name=Cfg.sel,Actions=data}) end)
+local ok,json=pcall(X.jet2enc,Cfg.sel,data)
+if not ok or type(json)~="string" then
+ok,json=pcall(function() return HS:JSONEncode({Name=Cfg.sel,Actions=data}) end)   -- fallback: old JSON code
+end
 if not ok or type(json)~="string" then N("Failed to build JSON","bad") return end
 local fn=resolveClipboard()
 if not fn then N("No clipboard function in this executor","bad") return end
@@ -2720,7 +2820,12 @@ local raw=importBox.Text or ""
 if #raw<2 then N("Paste the macro JSON first","warn") return end
 if raw:sub(1,5)=="EZVC:" then raw=raw:sub(6) elseif raw:sub(1,4)=="JET:" then raw=raw:sub(5) end
 raw=raw:match("^%s*(.-)%s*$") or raw
-local ok,decoded=pcall(function() return HS:JSONDecode(raw) end)
+local ok,decoded
+if raw:sub(1,5)=="JET2:" then
+ok,decoded=pcall(X.jet2dec,raw)
+else
+ok,decoded=pcall(function() return HS:JSONDecode(raw) end)
+end
 if not ok or type(decoded)~="table" then N("Invalid JSON","bad") return end
 local actions,nm
 if type(decoded.Actions)=="table" then actions=decoded.Actions nm=decoded.Name
