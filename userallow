@@ -6,7 +6,7 @@ local player = game.Players.LocalPlayer
 local ALLOWED_PLAYERS = {
     "ripgodinder",
     "CheckAfkBy_jet",
-    "",
+    "SandBoxFYQACmQ0",
     "",
     "ชื่อผู้เล่นคนที่5",
     "ชื่อผู้เล่นคนที่6",
